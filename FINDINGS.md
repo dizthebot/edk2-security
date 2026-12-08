@@ -3,6 +3,17 @@
 Status (2026-10-25): **Finding A CONFIRMED** (n-day, DUP); **Finding B CONFIRMED** (novel,
 ASAN-proven heap-buffer-overflow). Full public disclosure 2026-10-26.
 
+**Update (2026-12-08).** Finding A is now **fixed upstream**: the Brotli submodule was bumped to
+v1.2.1 on 2026-11-11 (commit `d560b504564d`). Finding B has an **open upstream fix PR**,
+[#13463](https://github.com/tianocore/edk2/pull/13463) "MdeModulePkg/Brotli: Secure Extraction"
+(Microsoft, 2026-11-06), opened in response to the report at issue
+[#13391](https://github.com/tianocore/edk2/issues/13391); it adds the MAX_UINT32 guards, a
+destination-capacity check, an output-size match, and GUIDed-section header validation (the fixes
+recommended below), with host-based ASAN unit tests. The PR is **not yet merged**, so Finding B is
+still live at HEAD — the `evidence/` files are byte-identical to the current tree (verified
+2026-12-08). One real-world correction below: Brotli GUIDed sections are **not** a dead feature —
+Samsung ships them (see Blast radius).
+
 Target: `tianocore/edk2`, `MdeModulePkg/Library/BrotliCustomDecompressLib` + the MdePkg decompress
 libs. Why it matters: EDK2 is the open UEFI reference that AMI/Insyde/Phoenix build on;
 `BrotliCustomDecompressLib` decompresses Brotli-compressed GUIDed FV sections during boot — in the
@@ -25,7 +36,8 @@ vulnerable to the 9.2 OOB write, reachable via a malicious Brotli-compressed GUI
 
 Class: **n-day** (known upstream bug reaching firmware), not a novel discovery.
 **Reported independently** as edk2 issue #13378 (2026-10-24) — treat as a DUP; EDK2 is already aware. Drop it.
-Fix: bump the Brotli submodule to >= 1.2.1 (or backport the block-switch fix).
+Fix: bump the Brotli submodule to >= 1.2.1 (or backport the block-switch fix). **Done upstream
+2026-11-11** — commit `d560b504564d` moves the submodule to v1.2.1.
 Note: "recently updated" (1.2.0, Nov 2025) quietly became "one version behind a 9.2" when the CVE
 landed in Oct 2026 — version-skew is the gap to the latest *fix*, not the age of the pin.
 
@@ -66,8 +78,10 @@ Stack trace: `memcpy → BrotliDecompressInternal → BrotliUefiDecompress`. See
   none touch decompression/Brotli/LZMA/GUIDed sections (the 9.5, GHSA-99cj-7hg9-mp4m, is the PXE driver).
   Issue #13378 is purely the decoder CVE (Finding A), NOT the glue. No fix among the 28 Brotli PRs
   (submodule bumps + build fixes + scratch-free #6509, none bounding output). HEAD unpatched. TianoCore
-  Bugzilla decommissioned (migrated to GitHub). => **Finding B is unreported and unfixed in all public
-  channels.** Caveat: private/draft advisories are not visible.
+  Bugzilla decommissioned (migrated to GitHub). => At the time of this check (2026-10-25), **Finding B
+  was unreported and unfixed in all public channels.** Caveat: private/draft advisories are not
+  visible. (Updated 2026-12-08: since then it was reported as issue #13391 and upstream fix PR #13463
+  was opened — see the Update note at the top. Still unmerged, so still unfixed at HEAD.)
 - **Exhaustive scan (2026-10-25):** all 29 Brotli issues + 28 Brotli PRs reviewed. Only near-miss is
   **#8608** (Bugzilla 2946, 2020): after the submodule move the *compressor* stopped writing the size
   header, so legitimate decompression read garbage ("too-large") sizes and builds failed; fixed
@@ -163,18 +177,22 @@ Full output: `harness/lvfs_scan_output.txt`.
 
 ### Verdict
 
-**Blast radius is NARROW.** The vulnerable BrotliCustomDecompressLib code is present in the EDK2
-tree and builds as part of MdeModulePkg, but no platform DSC in public code and no shipping
-firmware image in the LVFS catalog actually uses it. Brotli GUIDed sections appear to be a
-dead feature — added in 2017 but never adopted by any IBV (AMI, Insyde, Phoenix) or OEM
-(Dell, HP, Lenovo, etc.) in their shipping builds.
+**Blast radius is NARROW but NOT zero.** The vulnerable BrotliCustomDecompressLib code is present in
+the EDK2 tree and builds as part of MdeModulePkg. No platform DSC in public code and no shipping
+firmware image in the LVFS catalog *as sampled* uses it. **But it is not a dead feature: Samsung
+ships Brotli-compressed GUIDed sections in UEFI** — confirmed by the UEFITool maintainer
+(NikolajSchlej) on EDK2 issue #13391 (2026-10-26) and by a Samsung Lunar Lake BIOS sample analysed
+in UEFITool PR #454 (melvyn2 / NikolajSchlej). Samsung distributes firmware outside LVFS, which is
+why the Dell-heavy LVFS sample shows 0/200. So the bug is reachable on at least one major OEM's
+shipping firmware. The surveys below measure the floor of exposure (public EDK2 platforms + the
+LVFS sample), not the ceiling.
 
 Caveats:
 - The LVFS sample is Dell-heavy (167/200). HP and Lenovo update through their own channels and are
   under-represented. A broader sample would improve confidence.
-- IBV proprietary builds (AMI Aptio, Insyde H2O) are not fully visible in either public code or LVFS.
-  An IBV could theoretically use Brotli GUIDed sections in a custom build — but the zero signal
-  across both surveys makes this unlikely.
+- IBV proprietary builds (AMI Aptio, Insyde H2O) and OEM-direct firmware (e.g. Samsung) are not
+  visible in either public code or LVFS. Samsung's confirmed adoption shows this gap is real: a
+  zero signal in these surveys means "none in this sample", not "none in the world".
 - The vulnerability remains real and exploitable in principle. If Brotli adoption increases in future
   EDK2 platforms (e.g. for better compression ratios), the bug becomes immediately reachable.
 

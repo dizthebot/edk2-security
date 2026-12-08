@@ -1,9 +1,24 @@
-# EDK2 BrotliCustomDecompressLib — heap overflow (unfixed)
+# EDK2 BrotliCustomDecompressLib — heap overflow
 
 A heap-buffer-overflow in EDK2's own Brotli decompression glue
-(`MdeModulePkg/Library/BrotliCustomDecompressLib`), present since 2017, unfixed
-at HEAD as of 2026-10-25.  ASAN-confirmed with a proof-of-concept and an
-end-to-end controlled-corruption demo.
+(`MdeModulePkg/Library/BrotliCustomDecompressLib`), present since 2017.
+ASAN-confirmed with a proof-of-concept and an end-to-end controlled-corruption
+demo.
+
+## Upstream status (updated 2026-12-08)
+
+- **Finding B (the glue overflow) — fix in progress.** After this was reported as
+  EDK2 issue [#13391](https://github.com/tianocore/edk2/issues/13391), an upstream
+  fix was opened: PR [#13463](https://github.com/tianocore/edk2/pull/13463)
+  ("MdeModulePkg/Brotli: Secure Extraction", Microsoft, 2026-11-06). It adds the
+  `MAX_UINT32` guards, a destination-capacity check before every copy, an
+  output-size match, and GUIDed-section header validation — the fixes recommended
+  below — with host-based unit tests run under AddressSanitizer. The PR is **open,
+  not yet merged**, so the vulnerable code is still present at live HEAD (verified
+  2026-12-08: the files in `evidence/` are byte-identical to the current tree).
+- **Finding A (the vendored decoder n-day, CVE-2026-111497) — fixed.** The Brotli
+  submodule was bumped from 1.2.0 to **v1.2.1** on 2026-11-11 (commit
+  `d560b504564d`), which carries the upstream decoder fix.
 
 ## Summary
 
@@ -49,17 +64,22 @@ All in `tianocore/edk2`, `MdeModulePkg/Library/BrotliCustomDecompressLib`.
 
 ## Blast radius
 
-**Narrow.**  Two independent surveys found zero platforms that use Brotli GUIDed
-sections in practice:
+**Narrow, but not zero.**  Two point-in-time surveys (2026-10-25) found Brotli
+GUIDed sections rare in the samples checked:
 
 - **GitHub code search** (all public repos): 0 platform DSC files reference
   `BrotliCustomDecompressLib`.  Every hit is `MdeModulePkg.dsc` itself.
 - **LVFS firmware scan** (200 shipping images, 9 vendors): Brotli GUID found in
   **0/200** images.  LZMA (positive control) found in **161/200**.
 
-The vulnerable code ships in the EDK2 tree but is dead code today — added in 2017,
-never adopted by IBVs or OEMs.  The bug is real and exploitable in principle; if
-Brotli adoption increases, it becomes immediately reachable.
+But the feature is **not** dead. **Samsung ships Brotli-compressed GUIDed sections
+in UEFI** — confirmed by the UEFITool maintainer (NikolajSchlej) on EDK2 issue
+[#13391](https://github.com/tianocore/edk2/issues/13391) and by a Samsung Lunar
+Lake BIOS sample analysed in [UEFITool PR #454](https://github.com/LongSoft/UEFITool/pull/454).
+Samsung distributes firmware through its own channel, not LVFS, which is why the
+Dell-heavy LVFS sample above shows 0/200. So the vulnerable code is reachable on at
+least one major OEM's shipping firmware. Treat the two survey figures as a floor on
+real-world exposure, not a ceiling; if Brotli adoption grows, reach grows with it.
 
 ## Fix
 
@@ -93,15 +113,18 @@ gcc -g -O1 -o demo harness/edk2_brotli_overflow_demo.c \
   overlooked.
 - **CVE-2026-111497** — a separate upstream Brotli decoder bug (9.2).  EDK2 is
   also affected (issue #13378), but that is a different finding.
-- No public CVE, advisory, issue, or PR addresses the Brotli glue overflow.
-  Checked: all 14 EDK2 GHSAs, all 29 Brotli issues, all 28 Brotli PRs,
-  CVE/NVD, EDK2 HEAD.
+- At discovery (2026-10-25), no public CVE, advisory, issue, or PR addressed the
+  Brotli glue overflow.  Checked: all 14 EDK2 GHSAs, all 29 Brotli issues, all 28
+  Brotli PRs, CVE/NVD, EDK2 HEAD.  (Since then it was reported as issue #13391 and
+  an upstream fix PR #13463 was opened — see "Upstream status" above.)
 
 ## Disclosure
 
 Full public disclosure, 2026-10-26.  No coordinated disclosure period was given
-to TianoCore.  The narrow blast radius (zero shipping firmware affected) and the
-fact that the sibling LZMA bug has been public since 2021 informed this decision.
+to TianoCore.  The narrow public-sample blast radius and the fact that the sibling
+LZMA bug has been public since 2021 informed this decision.  (Note: "zero shipping
+firmware affected" was the reading at disclosure time; Samsung adoption, surfaced
+on issue #13391 the day after, revises that — see Blast radius.)
 
 ## Author
 
